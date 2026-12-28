@@ -1,63 +1,49 @@
-import phoneMenu from "../../assets/images/phone-sidebar.png";
+// Search box, category and region filters, and the upload button
+import { useState } from "react";
 import { FaSearch } from "react-icons/fa";
-import { useState, useEffect } from "react";
-import HomePage_sidebar from "./HomePage_sidebar";
+import categories from "../../shared/categories";
+import regions from "../LoginPage/Regions";
 import Upload from "./Upload";
-import HomePageSideBar from "./HomePageSideBar";
 
-function Search_menu() {
-  const [isOpen, setIsOpen] = useState(false);
-  const [windowSize, setWindowSize] = useState(window.innerWidth);
+function Search_menu({ onSearch, onUploaded }) {
+  const [filters, setFilters] = useState({ q: "", category: "", region: "" });
 
-  function handler() {
-    setIsOpen(!isOpen);
-    document.body.classList.add("no-scroll");
-  }
+  const handleChange = (event) => {
+    const next = { ...filters, [event.target.name]: event.target.value };
+    setFilters(next);
+    // Dropdowns search at once; typed text waits for Search or Enter
+    if (event.target.name !== "q") onSearch(next);
+  };
 
-  function handleClose() {
-    setIsOpen(!isOpen);
-    document.body.classList.remove("no-scroll");
-  }
-
-  useEffect(() => {
-    const handleResize = () => setWindowSize(window.innerWidth);
-    window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
-  }, []);
+  const handleSubmit = (event) => {
+    event.preventDefault();
+    onSearch(filters);
+  };
 
   return (
     <div className="search-menu">
-      <div>
-        {/* <div className="search-menu-img">
-          <img src={phoneMenu} onClick={handler} />
-        </div> */}
-        <HomePageSideBar />
-        {isOpen && (
-          <div className="home-overlay">
-            <div>
-              <HomePage_sidebar handleClose={handleClose} />
-            </div>
-          </div>
-        )}
-      </div>
-      <div className="search-section">
+      <form className="search-section" onSubmit={handleSubmit}>
         <input
           type="text"
           className="search-bar"
-          placeholder="Search"
-          name="search"
+          placeholder="Search by name, brand or model"
+          name="q"
+          value={filters.q}
+          onChange={handleChange}
         />
-        {windowSize < 650 ? (
-          <button className="search-btn">
-            <FaSearch />
-          </button>
-        ) : (
-          <button className="search-btn">
-            <FaSearch /> Search
-          </button>
-        )}
-      </div>
-      <Upload />
+        <select name="category" value={filters.category} onChange={handleChange}>
+          <option value="">All categories</option>
+          {categories.map((c) => <option key={c}>{c}</option>)}
+        </select>
+        <select name="region" value={filters.region} onChange={handleChange}>
+          <option value="">All regions</option>
+          {Object.keys(regions).map((r) => <option key={r}>{r}</option>)}
+        </select>
+        <button className="search-btn" type="submit">
+          <FaSearch /> Search
+        </button>
+      </form>
+      <Upload onSaved={onUploaded} />
     </div>
   );
 }

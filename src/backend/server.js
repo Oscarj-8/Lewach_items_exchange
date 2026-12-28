@@ -5,7 +5,7 @@ import express from 'express';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import User from './User.js';
-import multer from 'multer';
+import itemRoutes from './itemRoutes.js';
 import session from 'express-session';
 import connectMongoDBSession from 'connect-mongodb-session';
 
@@ -147,79 +147,20 @@ app.get('/check-auth', requireLogin, (req, res) => {
 
 
 /* ---------------------------------------
-   ITEM UPLOAD FIXED
+   ITEM ROUTES (see itemRoutes.js)
 ---------------------------------------- */
 
-const itemSchema = new mongoose.Schema({
-  name: String,
-  itemType: String,
-  brandName: String,
-  modelType: String,
-  itemQuantity: Number,
-  itemEstimatedValue: String,
-  itemDurationOfUsage: String,
-  itemDefects: String,
-  itemRegion: String,
-  itemCityZone: String,
-  itemSubcityWoreda: String,
-  itemSpecificArea: String,
-  itemsWillingToAccept: String,
-  owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-  file: {
-    data: Buffer,
-    contentType: String,
-  },
-});
-
-const Item = mongoose.model('Item', itemSchema);
-
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 2 * 1024 * 1024 }, // 2 MB, to save database space
-  fileFilter: (req, file, cb) =>
-    cb(null, ['image/jpeg', 'image/png', 'image/gif'].includes(file.mimetype)),
-});
-
-app.post('/submit-item', requireLogin, upload.single('itemImage'), async (req, res) => {
-  try {
-    const newItem = new Item({
-      ...req.body,
-      owner: req.user._id,
-      file: req.file
-        ? {
-            data: req.file.buffer,
-            contentType: req.file.mimetype,
-          }
-        : null,
-    });
-
-    await newItem.save();
-    res.status(201).send({ message: "Item saved successfully" });
-
-  } catch (error) {
-    res.status(500).send({ error: error.message });
-  }
-});
-
-
-/* ---------------------------------------
-   GET ITEMS
----------------------------------------- */
-
-app.get('/items', requireLogin, async (req, res) => {
-  try {
-    const items = await Item.find();
-    res.status(200).send(items);
-  } catch (error) {
-    res.status(500).send(error);
-  }
-});
+// Every /items address needs a signed-in user
+app.use('/items', requireLogin, itemRoutes);
 
 
 // Upload errors, such as a photo that is too large
 app.use((error, req, res, next) => {
   if (error.code === 'LIMIT_FILE_SIZE') {
     return res.status(413).send({ error: 'The photo must be smaller than 2 MB' });
+  }
+  if (error.status === 400) {
+    return res.status(400).send({ error: error.message });
   }
   next(error);
 });
