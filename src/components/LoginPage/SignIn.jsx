@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import logo from "../../assets/images/logoBlue.png";
 import useAuth from "./useAuth"; // Import the useAuth hook
-import Cookies from "js-cookie";
 
 function SignIn() {
   const [email, setEmail] = useState("");
@@ -32,19 +31,13 @@ function SignIn() {
     }
 
     try {
-      await login(email, password);
-      window.location.href = "/FullHomepage";
-      if (email === "adminlewach@gmail.com" && password === "lewachabmss") {
-        window.location.href = "/adminDashboard";
-      }
+      const user = await login(email, password);
+      window.location.href =
+        user.role === "admin" ? "/adminDashboard" : "/fullhomepage";
     } catch (error) {
-      console.error("Error:", error);
-      alert("Incorrect Uername Or Password");
+      alert(error.message);
     }
   };
-
- 
-
 
   return (
     <section className="container-form container-form-sign-in">

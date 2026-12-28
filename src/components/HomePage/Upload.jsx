@@ -98,7 +98,7 @@ function Upload() {
     formData.append('itemImage', file);
   
     try {
-      const response = await fetch("http://localhost:3001/submit-item", {
+      const response = await fetch("/api/submit-item", {
         method: 'POST',
         body: formData,
       });
@@ -107,7 +107,8 @@ function Upload() {
         console.log('Item saved to MongoDB');
         closeModal();
       } else {
-        console.log('Error saving item:', response.statusText);
+        const data = await response.json().catch(() => ({}));
+        alert(data.error || 'The item could not be saved');
       }
     } catch (error) {
       console.log(error);

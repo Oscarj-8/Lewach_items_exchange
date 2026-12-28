@@ -81,7 +81,7 @@ function SignUp() {
       return;
     }
 
-    const response = await fetch("http://localhost:3001/register", {
+    const response = await fetch("/api/register", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -90,11 +90,10 @@ function SignUp() {
     });
 
     if (response.ok) {
-      const newUser = await response.json();
-      console.log("Registered:", newUser);
-      alert("Registerd Successfully");
+      alert("Registered successfully. You can now sign in.");
     } else {
-      console.error("Error:", response.statusText);
+      const data = await response.json().catch(() => ({}));
+      alert(data.error || "Cannot reach the server");
     }
   };
 

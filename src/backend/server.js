@@ -3,15 +3,14 @@ dotenv.config();
 
 import express from 'express';
 import mongoose from 'mongoose';
-import bodyParser from 'body-parser';
-import cors from 'cors';
+import bcrypt from 'bcryptjs';
+import User from './User.js';
 import multer from 'multer';
 import session from 'express-session';
 import connectMongoDBSession from 'connect-mongodb-session';
 
 const app = express();
-app.use(cors());
-app.use(bodyParser.json());
+app.use(express.json());
 
 /* ---------------------------------------
    DATABASE CONNECTION
@@ -49,57 +48,101 @@ app.use(
     saveUninitialized: false,
     store,
     cookie: { 
-      maxAge: 7 * 24 * 60 * 60 * 1000 
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+      httpOnly: true,
+      sameSite: 'lax',
     },
   })
 );
 
 
 /* ---------------------------------------
-   USER SCHEMA + ROUTES
+   ACCOUNT ROUTES
 ---------------------------------------- */
 
-const userSchema = new mongoose.Schema({
-  firstname: String,
-  lastname: String,
-  username: String,
-  email: String,
-  password: String,
-  confirmpassword: String,
-  region: String,
-  cityzone: String,
-  subcityworeda: String,
-  pobox: String,
-  snl: String,
-  ssn: String,
-});
+// Never send the password hash to the browser
+function publicUser(user) {
+  const { password, __v, ...safe } = user.toObject();
+  return safe;
+}
 
-const User = mongoose.model('User', userSchema);
+// Only lets logged-in users through
+async function requireLogin(req, res, next) {
+  try {
+    const user = req.session.userID && await User.findById(req.session.userID);
+    if (!user) return res.status(401).send({ error: 'Please sign in' });
+    req.user = user;
+    next();
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ error: 'Something went wrong' });
+  }
+}
 
 app.post('/register', async (req, res) => {
   try {
-    const newUser = new User(req.body);
-    await newUser.save();
-    res.status(201).send(newUser);
+    const { password, confirmpassword } = req.body;
+    if (typeof password !== 'string' || password.length < 8) {
+      return res.status(400).send({ error: 'Password must be at least 8 characters' });
+    }
+    if (password !== confirmpassword) {
+      return res.status(400).send({ error: 'Passwords do not match' });
+    }
+
+    // Copy only these fields, so nobody can register themselves as admin
+    const fields = ['firstname', 'lastname', 'username', 'email',
+      'region', 'cityzone', 'subcityworeda', 'pobox', 'snl', 'ssn'];
+    const data = Object.fromEntries(fields.map((f) => [f, req.body[f]]));
+    data.password = await bcrypt.hash(password, 10);
+
+    const user = await User.create(data);
+    res.status(201).send(publicUser(user));
   } catch (error) {
-    res.status(400).send(error);
+    if (error.code === 11000) {
+      return res.status(409).send({ error: 'That email or username is already taken' });
+    }
+    if (error.name === 'ValidationError') {
+      return res.status(400).send({ error: 'Please fill in all required fields' });
+    }
+    console.error(error);
+    res.status(500).send({ error: 'Registration failed' });
   }
 });
 
 app.post('/login', async (req, res) => {
   try {
-    const user = await User.findOne({ email: req.body.email });
+    const { email, password } = req.body;
+    if (typeof email !== 'string' || typeof password !== 'string') {
+      return res.status(400).send({ error: 'Email and password are required' });
+    }
 
-    if (!user) return res.status(404).send("User not found");
-    if (user.password !== req.body.password)
-      return res.status(401).send("Incorrect password");
+    const user = await User.findOne({ email: email.trim().toLowerCase() });
+    if (!user || !(await bcrypt.compare(password, user.password))) {
+      return res.status(401).send({ error: 'Incorrect email or password' });
+    }
 
-    req.session.userID = user._id;
-
-    res.status(200).send(user);
+    // A new session id on every login
+    req.session.regenerate((error) => {
+      if (error) return res.status(500).send({ error: 'Login failed' });
+      req.session.userID = user._id;
+      res.send(publicUser(user));
+    });
   } catch (error) {
-    res.status(500).send(error);
+    console.error(error);
+    res.status(500).send({ error: 'Login failed' });
   }
+});
+
+app.post('/logout', (req, res) => {
+  req.session.destroy((error) => {
+    if (error) return res.status(500).send({ error: 'Logout failed' });
+    res.clearCookie('connect.sid');
+    res.send({ message: 'Logged out' });
+  });
+});
+
+app.get('/check-auth', requireLogin, (req, res) => {
+  res.send(publicUser(req.user));
 });
 
 
@@ -121,6 +164,7 @@ const itemSchema = new mongoose.Schema({
   itemSubcityWoreda: String,
   itemSpecificArea: String,
   itemsWillingToAccept: String,
+  owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   file: {
     data: Buffer,
     contentType: String,
@@ -129,12 +173,18 @@ const itemSchema = new mongoose.Schema({
 
 const Item = mongoose.model('Item', itemSchema);
 
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024 }, // 2 MB, to save database space
+  fileFilter: (req, file, cb) =>
+    cb(null, ['image/jpeg', 'image/png', 'image/gif'].includes(file.mimetype)),
+});
 
-app.post('/submit-item', upload.single('itemImage'), async (req, res) => {
+app.post('/submit-item', requireLogin, upload.single('itemImage'), async (req, res) => {
   try {
     const newItem = new Item({
       ...req.body,
+      owner: req.user._id,
       file: req.file
         ? {
             data: req.file.buffer,
@@ -153,34 +203,10 @@ app.post('/submit-item', upload.single('itemImage'), async (req, res) => {
 
 
 /* ---------------------------------------
-   AUTH CHECK
----------------------------------------- */
-
-async function getUserFromSession(sessionID) {
-  const sessionData = await store.get(sessionID);
-  if (!sessionData) throw new Error("Session not found");
-
-  const user = await User.findById(sessionData.userID);
-  if (!user) throw new Error("User not found");
-
-  return user;
-}
-
-app.get('/check-auth', async (req, res) => {
-  try {
-    const user = await getUserFromSession(req.sessionID);
-    res.status(200).send(user);
-  } catch (error) {
-    res.status(401).send("Unauthorized");
-  }
-});
-
-
-/* ---------------------------------------
    GET ITEMS
 ---------------------------------------- */
 
-app.get('/items', async (req, res) => {
+app.get('/items', requireLogin, async (req, res) => {
   try {
     const items = await Item.find();
     res.status(200).send(items);
@@ -189,6 +215,14 @@ app.get('/items', async (req, res) => {
   }
 });
 
+
+// Upload errors, such as a photo that is too large
+app.use((error, req, res, next) => {
+  if (error.code === 'LIMIT_FILE_SIZE') {
+    return res.status(413).send({ error: 'The photo must be smaller than 2 MB' });
+  }
+  next(error);
+});
 
 /* ---------------------------------------
    SERVER
